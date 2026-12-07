@@ -2,7 +2,7 @@ const $ = id => document.getElementById(id);
 const eventId = location.pathname.split('/')[2];
 const url = '/api/events' + (eventId ? '/' + eventId : '');
 const storageKey = 'availability:' + eventId;
-let identity = eventId && JSON.parse(localStorage.getItem(storageKey));
+let identity = eventId && readStorage(storageKey, null);
 let event;
 let editing = null;
 let week;
@@ -16,6 +16,18 @@ const timeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', tim
 const range = (start, end) => timeFormat.formatRange(start, end);
 const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const ordered = windows => [...windows].sort((a, b) => a[0] - b[0]);
+let eventFilter = 'upcoming';
+let statusTimer;
+
+function readStorage(key, fallback) {
+  try { return JSON.parse(localStorage.getItem(key)) ?? fallback; }
+  catch { return fallback; }
+}
+
+function writeStorage(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); }
+  catch { status('Your browser could not remember this session. Keep this page open to edit your times.', true); }
+}
 
 function localInput(time) {
   const date = new Date(time);
@@ -31,24 +43,39 @@ async function api(path = '', method = 'GET', data) {
   const headers = {};
   if (data) headers['Content-Type'] = 'application/json';
   if (method === 'PUT') headers.Authorization = 'Bearer ' + identity.token;
-  const response = await fetch(url + path, { method, headers, body: JSON.stringify(data) });
+  let response;
+  try {
+    response = await fetch(url + path, { method, headers, body: JSON.stringify(data) });
+  } catch {
+    throw new Error('Could not connect. Check your connection and try again.');
+  }
   const result = await response.json();
   if (!response.ok) throw new Error(result.error);
   return result;
 }
 
-function status(message) {
+function status(message, error = false) {
+  clearTimeout(statusTimer);
   $('status').textContent = message;
+  $('status').classList.toggle('error', error);
+  if (message && !error) statusTimer = setTimeout(() => { $('status').textContent = ''; }, 5000);
 }
 
-function run(action) {
+function run(action, errorId) {
   return async event => {
     event?.preventDefault();
+    const control = event?.submitter || (event?.currentTarget?.tagName === 'BUTTON' ? event.currentTarget : null);
+    if (control?.disabled) return;
+    if (control) control.disabled = true;
     status('');
+    if (errorId) $(errorId).textContent = '';
     try {
       await action();
     } catch (error) {
-      status(error.message);
+      if (errorId) $(errorId).textContent = error.message;
+      else status(error.message, true);
+    } finally {
+      if (control) control.disabled = false;
     }
   };
 }
@@ -114,12 +141,31 @@ function renderMatches() {
   }
   matches.sort((a, b) => b.people.length - a.people.length || a.start - b.start);
   const pending = guests.filter(guest => !guest.windows.length).length;
+  $('best-count').textContent = matches.length ? matches[0].people.length + ' of ' + guests.length : '—';
   $('summary').textContent = matches.length
-    ? (pending ? pending + ' joined without adding availability yet.' : '')
-    : (event.duration ? 'No free window fits the event duration yet.' : 'No availability added yet.');
-  $('matches').replaceChildren(...matches.slice(0, 10).map(({ start, end, people }) =>
-    item('li', range(start, end) + ' · ' + people.length + ' of ' + guests.length
-      + ' free (' + people.map(person => person.name).join(', ') + ')')));
+    ? (pending ? pending + ' ' + (pending === 1 ? 'person hasn’t' : 'people haven’t') + ' added free time yet.' : 'Most people first. All times are local to you.')
+    : 'The first step to getting everyone together.';
+  $('matches').replaceChildren(...matches.slice(0, 10).map(({ start, end, people }, index) => {
+    const row = item('li', '');
+    row.className = 'match' + (index === 0 ? ' best-match' : '');
+    const heading = item('div', '');
+    heading.className = 'section-head';
+    const badge = item('span', people.length === guests.length ? 'Everyone is free' : people.length + ' of ' + guests.length + ' free');
+    badge.className = 'badge' + (people.length === guests.length ? ' available' : '');
+    heading.append(item('span', index === 0 ? 'BEST MATCH' : String(index + 1).padStart(2, '0')), badge);
+    const date = item('strong', range(start, end));
+    const names = item('p', people.map(person => person.name).join(', '));
+    names.className = 'muted small';
+    row.append(heading, date, names);
+    return row;
+  }));
+  if (!matches.length) {
+    const empty = item('li', '');
+    empty.className = 'match-empty';
+    empty.append(item('span', '◷'), item('h3', 'A little free time goes a long way'),
+      item('p', event.duration ? 'No shared window fits the event duration yet.' : 'Add your availability and invite friends. Your best times will appear here.'));
+    $('matches').append(empty);
+  }
 }
 
 function eventTime(saved) {
@@ -129,33 +175,53 @@ function eventTime(saved) {
 }
 
 function readRecentEvents() {
-  return JSON.parse(localStorage.getItem(recentKey) || '[]');
+  const recent = readStorage(recentKey, []);
+  return Array.isArray(recent) ? recent.filter(saved => saved && typeof saved.id === 'string'
+    && /^[a-f0-9-]{36}$/.test(saved.id) && typeof saved.title === 'string'
+    && Number.isSafeInteger(saved.start) && Number.isSafeInteger(saved.end)
+    && saved.start >= 0 && saved.end > saved.start && saved.end <= 253402300799999) : [];
 }
 
 function rememberEvent() {
   const { id, title, start, end, duration } = event;
   const recent = readRecentEvents().filter(saved => saved.id !== id);
-  localStorage.setItem(recentKey, JSON.stringify([{ id, title, start, end, duration }, ...recent].slice(0, 30)));
+  writeStorage(recentKey, [{ id, title, start, end, duration }, ...recent].slice(0, 30));
 }
 
 function renderCards() {
   const recent = readRecentEvents();
+  const query = $('event-search').value.toLowerCase().trim();
+  $('event-count').textContent = recent.length;
+  $('event-tools').hidden = !recent.length;
+  const filtered = recent.filter(saved => (eventFilter === 'all' || (saved.end > Date.now()) === (eventFilter === 'upcoming'))
+    && saved.title.toLowerCase().includes(query));
+  $('no-matching-events').hidden = !recent.length || filtered.length > 0;
   for (const [container, empty, suffix] of [
     ['event-cards', 'empty-events', ''],
     ['availability-cards', 'empty-availability', '#availability'],
   ]) {
     $(empty).hidden = Boolean(recent.length);
-    $(container).replaceChildren(...recent.map(saved => {
+    const shown = container === 'event-cards' ? filtered : recent;
+    $(container).replaceChildren(...shown.map(saved => {
       const card = item('a', '');
       card.className = 'event-card';
       card.href = '/event/' + saved.id + suffix;
       const art = item('span', '');
       art.className = 'card-art';
       art.setAttribute('aria-hidden', 'true');
-      art.append(Object.assign(item('span', ''), { className: 'icon calendar-icon' }));
+      art.append(item('span', new Intl.DateTimeFormat(undefined, { month: 'short' }).format(saved.start)),
+        item('strong', new Date(saved.start).getDate()));
       const details = item('span', eventTime(saved));
       details.className = 'card-details';
-      card.append(art, item('h3', saved.title), details);
+      const content = item('div', '');
+      content.className = 'card-content';
+      const badge = item('span', saved.end < Date.now() ? 'Past event' : 'Upcoming');
+      badge.className = 'card-label';
+      content.append(badge, item('h3', saved.title), details);
+      const arrow = item('span', '↗');
+      arrow.className = 'card-arrow';
+      arrow.setAttribute('aria-hidden', 'true');
+      card.append(art, content, arrow);
       return card;
     }));
   }
@@ -170,7 +236,23 @@ function updateView() {
   $('availability-home').hidden = Boolean(eventId) || !availability;
   $('event-overview').hidden = availability;
   $('event-availability').hidden = !availability;
+  $('overview-tab').setAttribute('aria-current', availability ? 'false' : 'page');
+  $('availability-tab').setAttribute('aria-current', availability ? 'page' : 'false');
+  if (!eventId) renderCards();
+  if (availability && event) requestAnimationFrame(positionCalendar);
   window.scrollTo(0, 0);
+}
+
+function positionCalendar() {
+  if (!$('personal').getClientRects().length) return;
+  const scroller = document.querySelector('.calendar-scroll');
+  if (scroller.dataset.week === String(+week)) return;
+  const firstHour = +week === +startOfWeek(event.start) ? new Date(event.start).getHours() : 8;
+  const row = document.querySelectorAll('.calendar .hour')[Math.max(0, firstHour - 1)];
+  if (row) scroller.scrollTop = row.offsetTop - 40;
+  const dayIndex = +week === +startOfWeek(event.start) ? (new Date(event.start).getDay() + 6) % 7 : 0;
+  scroller.scrollLeft = document.querySelectorAll('.calendar .day')[dayIndex].offsetLeft - 64;
+  scroller.dataset.week = String(+week);
 }
 
 function offsetDay(date, offset) {
@@ -210,7 +292,8 @@ function renderCalendar() {
     for (const day of days) {
       const slotStart = +new Date(day.getFullYear(), day.getMonth(), day.getDate(), row);
       const start = Math.max(slotStart, event.start);
-      const end = Math.min(slotStart + hour, event.end);
+      const nextSlot = +new Date(day.getFullYear(), day.getMonth(), day.getDate(), row + 1);
+      const end = Math.min(nextSlot, event.end);
       const enabled = start < end && new Date(slotStart).getHours() === row;
       const available = enabled && windows.some(([from, until]) => from <= start && until >= end);
       const partial = enabled && !available && windows.some(([from, until]) => from < end && until > start);
@@ -219,47 +302,74 @@ function renderCalendar() {
         return save(merge([...me.windows, [start, end]]));
       });
       slot.className = 'slot' + (partial ? ' partial' : '');
+      slot.dataset.start = start;
       slot.disabled = !enabled;
-      slot.setAttribute('aria-pressed', available);
-      slot.setAttribute('aria-label', range(enabled ? start : slotStart, enabled ? end : slotStart + hour) + (partial ? ', partly free' : ''));
+      slot.setAttribute('aria-pressed', partial ? 'mixed' : available);
+      slot.setAttribute('aria-label', range(enabled ? start : slotStart, enabled ? end : slotStart + hour)
+        + (!enabled ? ', outside event' : partial ? ', partly free' : available ? ', free' : ', not marked'));
       cells.push(slot);
     }
   }
   $('calendar').replaceChildren(...cells);
+  requestAnimationFrame(positionCalendar);
 }
 
 function render() {
   const me = event.guests.find(guest => guest.id === identity?.id);
+  if (!me) identity = null;
   $('title').textContent = event.title;
   $('details').textContent = eventTime(event) + ' · ' + timezone;
+  document.title = event.title + ' — Overlap';
+  $('guest-count').textContent = event.guests.length;
+  $('response-count').textContent = event.guests.filter(guest => guest.windows.length).length;
   $('join').hidden = Boolean(me);
   $('personal').hidden = !me;
   if (me) {
-    $('personal-title').textContent = 'Your availability (' + me.name + ')';
+    $('personal-title').textContent = 'Make time, ' + me.name + '.';
+    $('no-windows').hidden = me.windows.length > 0;
+    $('window-count').textContent = me.windows.length + (me.windows.length === 1 ? ' window' : ' windows');
+    for (const field of [$('availability').elements.start, $('availability').elements.end]) {
+      field.min = localInput(event.start);
+      field.max = localInput(event.end);
+    }
     $('own-windows').replaceChildren(...me.windows.map(([start, end], index) => {
-      const row = item('li', range(start, end) + ' ');
-      row.append(button('Edit', () => {
+      const row = item('li', '');
+      row.append(item('span', range(start, end)));
+      const controls = item('div', '');
+      controls.className = 'actions';
+      controls.append(button('Edit', () => {
         editing = index;
         $('availability').elements.start.value = localInput(start);
         $('availability').elements.end.value = localInput(end);
         $('save').textContent = 'Save changes';
         $('cancel').hidden = false;
         $('availability').elements.start.focus();
-      }), ' ', button('Remove', () => save(me.windows.filter((_, position) => position !== index))));
+      }), button('Remove', () => save(me.windows.filter((_, position) => position !== index))));
+      row.append(controls);
       return row;
     }));
   }
   $('guests').replaceChildren(...event.guests.map(guest => {
     const group = document.createElement('div');
-    group.append(item('h3', guest.name));
+    group.className = 'guest';
+    const header = item('div', '');
+    header.className = 'guest-header';
+    const avatar = item('span', guest.name.trim().split(/\s+/).map(part => Array.from(part)[0]).slice(0, 2).join('').toUpperCase());
+    avatar.className = 'avatar';
+    avatar.setAttribute('aria-hidden', 'true');
+    header.append(avatar, item('h3', guest.name + (guest.id === identity?.id ? ' (you)' : '')));
+    const badge = item('span', guest.windows.length ? 'Added times' : 'Waiting');
+    badge.className = 'badge' + (guest.windows.length ? ' available' : '');
+    header.append(badge);
+    group.append(header);
     if (guest.windows.length) {
       const list = document.createElement('ul');
       list.append(...ordered(guest.windows).map(([start, end]) => item('li', range(start, end))));
       group.append(list);
-    } else group.append(item('p', 'No free time added yet.'));
+    } else group.append(Object.assign(item('p', 'No free time added yet.'), { className: 'muted small' }));
     return group;
   }));
-  if (!event.guests.length) $('guests').append(item('p', 'No one has joined yet.'));
+  if (!event.guests.length) $('guests').append(Object.assign(item('p', 'Your people will appear here. Share the invite link to get started.'), { className: 'guest-empty muted' }));
   renderMatches();
   renderCalendar();
 }
@@ -275,30 +385,49 @@ function resetEditor() {
   $('availability').reset();
   $('save').textContent = 'Add free time';
   $('cancel').hidden = true;
+  $('availability-error').textContent = '';
 }
 
 let saving = false;
 async function save(windows) {
   if (saving) return;
   saving = true;
+  const focusedSlot = document.activeElement?.dataset.start;
+  $('personal').inert = true;
+  $('save-state').textContent = 'Saving…';
   try {
     await api('/availability', 'PUT', { windows: ordered(windows) });
+    event.guests.find(guest => guest.id === identity.id).windows = ordered(windows);
     resetEditor();
-    await refresh();
-    status('Availability saved.');
+    render();
+    $('save-state').textContent = '✓ All changes saved';
+  } catch (error) {
+    $('save-state').textContent = 'Not saved. Try again.';
+    throw error;
   } finally {
     saving = false;
+    $('personal').inert = false;
+    if (focusedSlot) document.querySelector(`.slot[data-start="${focusedSlot}"]:not(:disabled)`)?.focus({ preventScroll: true });
   }
 }
 
 $('timezone').textContent = timezone.replaceAll('_', ' ');
 $('sidebar-zone').textContent = 'Local time';
+for (const label of document.querySelectorAll('.local-zone')) label.textContent = timezone.replaceAll('_', ' ');
 $('availability-nav').href = eventId ? '#availability' : '/#availability';
 window.addEventListener('hashchange', updateView);
 updateView();
 
 if (!eventId) {
   renderCards();
+  $('event-search').addEventListener('input', renderCards);
+  for (const control of document.querySelectorAll('[data-filter]')) {
+    control.addEventListener('click', () => {
+      eventFilter = control.dataset.filter;
+      for (const filter of document.querySelectorAll('[data-filter]')) filter.setAttribute('aria-pressed', filter === control);
+      renderCards();
+    });
+  }
   for (const [trigger, dialog, error] of [
     ['open-create', 'create-dialog', 'create-error'],
     ['open-invite', 'invite-dialog', 'invite-error'],
@@ -315,12 +444,12 @@ if (!eventId) {
     event.preventDefault();
     try {
       const link = new URL($('open-link').elements.link.value.trim(), location.origin);
-      if (!/^\/event\/[a-f0-9-]{36}$/.test(link.pathname) || !['http:', 'https:'].includes(link.protocol)) {
+      if (!/^\/event\/[a-f0-9-]{36}$/.test(link.pathname) || link.origin !== location.origin) {
         throw new Error();
       }
       location.href = link.origin + link.pathname + '#availability';
     } catch {
-      $('invite-error').textContent = 'Paste a valid event invite link.';
+      $('invite-error').textContent = 'Paste an invite link from this Overlap site.';
     }
   });
   const form = $('create');
@@ -330,6 +459,10 @@ if (!eventId) {
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const fields = form.elements;
+    const submit = event.submitter;
+    if (submit.disabled) return;
+    submit.disabled = true;
+    submit.textContent = 'Creating…';
     $('create-error').textContent = '';
     try {
       const start = localTime(fields.start.value);
@@ -341,6 +474,9 @@ if (!eventId) {
       location.href = '/event/' + result.id;
     } catch (error) {
       $('create-error').textContent = error.message;
+    } finally {
+      submit.disabled = false;
+      submit.textContent = 'Create event';
     }
   });
 } else {
@@ -357,20 +493,24 @@ if (!eventId) {
     }
   }));
   $('join').addEventListener('submit', run(async () => {
-    identity = await api('/join', 'POST', { name: $('join').elements.name.value });
-    localStorage.setItem(storageKey, JSON.stringify(identity));
+    if (!identity?.token) {
+      identity = await api('/join', 'POST', { name: $('join').elements.name.value });
+      writeStorage(storageKey, identity);
+    }
     await refresh();
-  }));
+  }, 'join-error'));
   $('availability').addEventListener('submit', run(async () => {
     const fields = $('availability').elements;
     const start = localTime(fields.start.value);
     const end = localTime(fields.end.value);
     if (!Number.isFinite(start) || !Number.isFinite(end)) throw new Error('Choose a valid local start and end time.');
+    if (end <= start) throw new Error('Choose an end time after the start time.');
+    if (start < event.start || end > event.end) throw new Error('Keep your free time within the event window.');
     const windows = [...event.guests.find(guest => guest.id === identity.id).windows];
     if (editing === null) windows.push([start, end]);
     else windows[editing] = [start, end];
     await save(windows);
-  }));
+  }, 'availability-error'));
   $('cancel').addEventListener('click', resetEditor);
   for (const [control, offset] of [['previous-week', -7], ['next-week', 7]]) {
     $(control).addEventListener('click', () => {
@@ -392,8 +532,21 @@ if (!eventId) {
       // keep  last successful view during temporary connection failures
     }
   }, 10000);
-  await run(async () => {
-    await refresh();
-    $('event').hidden = false;
-  })();
+  async function loadEvent() {
+    $('loading').hidden = false;
+    $('load-error').hidden = true;
+    try {
+      await refresh();
+      $('event').hidden = false;
+      requestAnimationFrame(positionCalendar);
+    } catch (error) {
+      $('load-error-message').textContent = error.message === 'Event not found.'
+        ? 'This link may be incomplete or the event is no longer available. Ask your friend for a new invite.' : error.message;
+      $('load-error').hidden = false;
+    } finally {
+      $('loading').hidden = true;
+    }
+  }
+  $('retry').addEventListener('click', run(loadEvent));
+  await loadEvent();
 }

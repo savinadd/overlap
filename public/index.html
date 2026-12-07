@@ -4,10 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Overlap — Make time together</title>
+  <meta name="description" content="Less back-and-forth. Create a plan, share your availability, and find time together.">
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to content</a>
   <aside class="sidebar">
     <a class="brand" href="/"><span class="logo" aria-hidden="true"></span>overlap<span class="brand-dot">.</span></a>
     <nav aria-label="Workspace">
@@ -21,11 +23,20 @@
       <span id="page-label">Events</span>
       <span class="zone"><span class="icon clock-icon" aria-hidden="true"></span><span id="timezone"></span></span>
     </header>
-    <main>
-      <p id="status" role="status"></p>
+    <main id="main">
+      <p id="status" role="status" aria-live="polite"></p>
+      <section id="loading" class="state-panel" hidden aria-live="polite"><span class="spinner" aria-hidden="true"></span><p>Getting your event ready…</p></section>
+      <section id="load-error" class="state-panel panel" hidden>
+        <span class="state-symbol" aria-hidden="true">?</span>
+        <h1>We couldn’t open this event</h1>
+        <p id="load-error-message" class="muted"></p>
+        <div class="actions"><button id="retry" type="button" class="primary">Try again</button><a href="/" class="button-link">Back to events</a></div>
+      </section>
+      <noscript><p class="panel">Please enable JavaScript to create events and share your availability.</p></noscript>
       <section id="home" hidden>
         <div class="hero">
           <div class="hero-copy">
+            <p class="eyebrow">GOOD COMPANY. LESS COORDINATING.</p>
             <h1>Make time<br> <em>together.</em></h1>
             <p>Share a link, mark when you’re free, and find a time that works for your friends.</p>
             <button type="button" class="primary" id="open-create"><span aria-hidden="true">＋</span> Create event</button>
@@ -37,9 +48,19 @@
             <div class="art-check">✓</div><span class="spark spark-one">✦</span><span class="spark spark-two">✧</span>
           </div>
         </div>
+        <ol class="how-it-works" aria-label="How Overlap works">
+          <li><span>01</span><div><strong>Make a plan</strong><p>Choose a window to get together.</p></div></li>
+          <li><span>02</span><div><strong>Bring your people</strong><p>One link. Everyone’s availability.</p></div></li>
+          <li><span>03</span><div><strong>Find your overlap</strong><p>See the times that work best.</p></div></li>
+        </ol>
         <section class="dashboard-section">
-          <div class="section-head"><h2>Your events</h2><button type="button" id="open-invite">Join with a link <span aria-hidden="true">↗</span></button></div>
+          <div class="section-head"><div><h2>Your events <span id="event-count" class="count"></span></h2><p class="muted small">Plans you’ve opened in this browser.</p></div><button type="button" id="open-invite">Join with a link <span aria-hidden="true">↗</span></button></div>
+          <div id="event-tools" class="event-tools" hidden>
+            <div class="filters" role="group" aria-label="Filter events"><button type="button" data-filter="upcoming" aria-pressed="true">Upcoming</button><button type="button" data-filter="past" aria-pressed="false">Past</button><button type="button" data-filter="all" aria-pressed="false">All</button></div>
+            <label class="search-label"><span class="sr-only">Search events</span><input id="event-search" type="search" placeholder="Search your events"></label>
+          </div>
           <div id="event-cards" class="event-cards"></div>
+          <p id="no-matching-events" class="empty panel muted" hidden>No events match this view. Try another filter or search.</p>
           <div id="empty-events" class="empty panel" hidden>
             <span class="empty-icon icon calendar-icon" aria-hidden="true"></span>
             <div><h3>No events yet</h3><p>Create an event or open a link from a friend.</p></div>
@@ -59,49 +80,60 @@
         <a class="back" href="/">← All events</a>
         <h1 id="title"></h1>
         <p id="details" class="muted"></p>
+        <nav class="event-tabs" aria-label="Event views"><a id="overview-tab" href="#">Overview</a><a id="availability-tab" href="#availability">Your availability</a></nav>
         <div id="event-overview">
+          <div class="event-stats" aria-label="Event progress"><div><strong id="guest-count">0</strong><span>people joined</span></div><div><strong id="response-count">0</strong><span>added free time</span></div><div><strong id="best-count">—</strong><span>best overlap</span></div></div>
           <section class="panel share-panel">
-            <label for="invite">Invite friends</label>
-            <div class="actions"><input id="invite" readonly><button id="copy" type="button">Copy link</button></div>
+            <div><label for="invite">Better with your people</label><p class="muted small">Share this link so friends can join and add their free time.</p></div>
+            <div class="actions"><input id="invite" aria-label="Event invite link" readonly><button id="copy" type="button">Copy link</button></div>
           </section>
           <div class="overview-grid">
             <section class="panel">
-              <h2>Best times</h2>
+              <p class="eyebrow">THE OVERLAP</p><h2>Best times</h2>
               <p id="summary" class="muted"></p>
               <ul id="matches" class="results"></ul>
             </section>
             <section class="panel">
-              <div class="section-head"><h2>Everyone’s availability</h2><button id="refresh" type="button">Refresh</button></div>
+              <div class="section-head"><h2>The group</h2><button id="refresh" type="button">Refresh</button></div>
+              <p class="muted small">Everyone’s free time, shown in your timezone.</p>
               <div id="guests"></div>
             </section>
           </div>
-          <a class="primary button-link" href="#availability">Mark your free time <span aria-hidden="true">→</span></a>
+          <div class="overview-footer"><p class="muted small">Updates automatically every 10 seconds.</p><a class="primary button-link" href="#availability">Mark your free time <span aria-hidden="true">→</span></a></div>
         </div>
         <div id="event-availability" hidden>
           <form id="join" class="panel" hidden>
             <h2>Join this event</h2>
+            <p class="muted">Add your name, then choose when you’re free. No account needed.</p>
             <label>Your name <input name="name" maxlength="60" autocomplete="nickname" required></label>
+            <p class="form-error" id="join-error" role="status"></p>
             <button class="primary">Join event</button>
+            <p class="small muted">Come back in this browser to edit your times.</p>
           </form>
           <section id="personal" hidden>
             <div class="section-head availability-head">
               <div><h2 id="personal-title">Your availability</h2><p class="muted">Select an hour to mark it free, or add a custom time below.</p></div>
+              <span id="save-state" class="save-state" role="status">Changes save automatically</span>
             </div>
             <section class="panel calendar-panel">
               <div class="section-head week-controls">
                 <h3 id="week-label"></h3>
                 <div class="actions"><button id="previous-week" type="button" aria-label="Previous week">←</button><button id="next-week" type="button" aria-label="Next week">→</button></div>
               </div>
+              <div class="calendar-legend"><span><i class="legend-free"></i>Free</span><span><i class="legend-partial"></i>Partly free</span><span><i class="legend-empty"></i>Not marked</span><span><i class="legend-outside"></i>Outside event</span></div>
+              <p class="mobile-hint muted small">Swipe across to see all seven days.</p>
               <div class="calendar-scroll" tabindex="0" aria-label="Weekly availability calendar"><div id="calendar" class="calendar"></div></div>
             </section>
             <section class="panel custom-panel">
-              <h3>Custom times</h3>
+              <div class="section-head"><div><h3>Your free times</h3><p class="muted small">Use exact times for anything between the hours.</p></div><span id="window-count" class="count"></span></div>
+              <p id="no-windows" class="muted">Nothing marked yet. Pick a calendar slot or add a time below.</p>
               <ul id="own-windows"></ul>
               <form id="availability">
                 <div class="form-row">
                   <label>Free from <input name="start" type="datetime-local" required></label>
                   <label>Free until <input name="end" type="datetime-local" required></label>
                 </div>
+                <p id="availability-error" class="form-error" role="status"></p>
                 <div class="actions">
                   <button class="primary" id="save">Add free time</button>
                   <button id="cancel" type="button" hidden>Cancel edit</button>
@@ -113,20 +145,23 @@
       </section>
     </main>
   </div>
-  <dialog id="create-dialog">
-    <div class="section-head"><h2>Create an event</h2><button type="button" data-close="create-dialog" aria-label="Close">×</button></div>
+  <dialog id="create-dialog" aria-labelledby="create-heading">
+    <div class="section-head"><h2 id="create-heading">Make a plan</h2><button type="button" data-close="create-dialog" aria-label="Close">×</button></div>
+    <p class="muted dialog-intro">A dinner, a catch-up, a whole weekend. Pick a window and find a time together.</p>
     <form id="create">
       <label>Event name <input name="title" maxlength="100" required placeholder="Sunday brunch"></label>
       <div class="form-row">
         <label>Start time <input name="start" type="datetime-local" required></label>
         <label>End time <input name="end" type="datetime-local" required></label>
       </div>
+      <p class="small muted">Times are in <span class="local-zone"></span>. Friends see them in their own timezone.</p>
       <p id="create-error" class="form-error" role="status"></p>
       <button class="primary">Create event</button>
     </form>
   </dialog>
-  <dialog id="invite-dialog">
-    <div class="section-head"><h2>Join with a link</h2><button type="button" data-close="invite-dialog" aria-label="Close">×</button></div>
+  <dialog id="invite-dialog" aria-labelledby="invite-heading">
+    <div class="section-head"><h2 id="invite-heading">Join with a link</h2><button type="button" data-close="invite-dialog" aria-label="Close">×</button></div>
+    <p class="muted dialog-intro">Already invited? Paste your friend’s Overlap link below.</p>
     <form id="open-link">
       <label>Event link <input name="link" required placeholder="Paste an invite link"></label>
       <p id="invite-error" class="form-error" role="status"></p>
