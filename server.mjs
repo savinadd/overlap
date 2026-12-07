@@ -2,9 +2,14 @@ import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-mkdirSync(new URL('./data/', import.meta.url), { recursive: true });
-const db = new DatabaseSync(process.env.DB_PATH || new URL('./data/app.sqlite', import.meta.url));
+const dbPath = process.env.DB_PATH
+  ? resolve(process.env.DB_PATH)
+  : fileURLToPath(new URL('./data/app.sqlite', import.meta.url));
+mkdirSync(dirname(dbPath), { recursive: true });
+const db = new DatabaseSync(dbPath);
 db.exec(`
   CREATE TABLE IF NOT EXISTS events (
     id TEXT PRIMARY KEY, title TEXT NOT NULL, start INTEGER NOT NULL,
@@ -45,9 +50,13 @@ const apiPath = /^\/api\/events\/([a-f0-9-]{36})(\/join|\/availability)?$/;
 const label = (value, limit) => typeof value === 'string' && value.trim().length <= limit && value.trim();
 const minute = 60_000;
 
-createServer(async (req, res) => {
+const server = createServer(async (req, res) => {
   try {
     const path = new URL(req.url, 'http://localhost').pathname;
+    if (req.method === 'GET' && path === '/health') {
+      db.prepare('SELECT 1').get();
+      return json(res, 200, { ok: true });
+    }
     const asset = assets[path] || (path === '/' || eventPath.test(path) ? ['index.html', 'text/html'] : null);
     if (req.method === 'GET' && Array.isArray(asset)) {
       res.writeHead(200, {
@@ -101,4 +110,16 @@ createServer(async (req, res) => {
     if (!error.status) console.error(error);
     return json(res, error.status || 500, { error: error.status ? error.message : 'Something went wrong.' });
   }
-}).listen(Number(process.env.PORT || 3000), '0.0.0.0');
+});
+
+server.listen(Number(process.env.PORT || 3000), '0.0.0.0', () => {
+  console.log(`Overlap listening on port ${server.address().port}`);
+});
+
+function shutdown() {
+  server.close(() => db.close());
+  setTimeout(() => process.exit(1), 10_000).unref();
+}
+
+process.once('SIGTERM', shutdown);
+process.once('SIGINT', shutdown);
