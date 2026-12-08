@@ -58,6 +58,7 @@ export default function Calendar({ event, me, saving, onSave, onDragging }) {
   function down(e) {
     const slot = e.target.closest('.slot');
     if (!slot || slot.disabled || saving || e.button !== 0) return;
+    skipClick.current = false;
     drag.current = {
       id: e.pointerId,
       slot,
@@ -65,7 +66,6 @@ export default function Calendar({ event, me, saving, onSave, onDragging }) {
       day: slot.dataset.day,
       start: +slot.dataset.start,
       end: +slot.dataset.end,
-      remove: slot.getAttribute('aria-pressed') === 'true',
       moved: false,
     };
     onDragging(true);
@@ -92,13 +92,10 @@ export default function Calendar({ event, me, saving, onSave, onDragging }) {
     setPreview(null);
     if (cancelled || !selection.moved) return;
     skipClick.current = true;
-    setTimeout(() => {
-      skipClick.current = false;
-    }, 0);
     choose(
       Math.min(selection.start, +selection.current.dataset.start),
       Math.max(selection.end, +selection.current.dataset.end),
-      selection.remove,
+      false,
     );
   }
   return (
@@ -154,7 +151,7 @@ export default function Calendar({ event, me, saving, onSave, onDragging }) {
       <p className="muted small calendar-colors">
         Colored dots show when others are free; a ring means partly free.
       </p>
-      <p className="mobile-hint muted small">Swipe across to see all seven days.</p>
+      <p className="mobile-hint muted small">Drag down a day to add times. Tap a marked square to remove it. Scroll outside the squares to move around.</p>
       <div
         className="calendar-scroll"
         ref={scroller}
