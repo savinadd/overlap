@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { Analytics } from '@vercel/analytics/react';
 import Home from './Home.jsx';
 import EventPage from './EventPage.jsx';
 import { Welcome } from './Dialogs.jsx';
@@ -88,6 +89,7 @@ function App() {
           }}
         />
       )}
+      <Analytics />
     </>
   );
 }
