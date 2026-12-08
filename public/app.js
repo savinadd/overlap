@@ -1,23 +1,29 @@
+import { localInput, localTime, ordered } from './scheduling.js';
+import { createEventView } from './event-view.js';
+import { createCalendar } from './calendar.js';
+
 const $ = id => document.getElementById(id);
 const eventId = location.pathname.split('/')[2];
 const url = '/api/events' + (eventId ? '/' + eventId : '');
 const storageKey = 'availability:' + eventId;
+const ownerKey = 'overlap:owner:' + eventId;
+const nameKey = 'overlap:name';
+let displayName = readStorage(nameKey, '');
+if (typeof displayName !== 'string' || !displayName.trim() || displayName.length > 60) displayName = '';
+let ownerToken = eventId && readStorage(ownerKey, null);
 let identity = eventId && readStorage(storageKey, null);
 let event;
 let editing = null;
-let week;
 const recentKey = 'overlap:events';
 const hour = 3600000;
-const dayFormat = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric' });
-const hourFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', timeZone: 'UTC' });
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const timeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const range = (start, end) => timeFormat.formatRange(start, end);
 const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-const ordered = windows => [...windows].sort((a, b) => a[0] - b[0]);
 let eventFilter = 'upcoming';
 let statusTimer;
+let changeVersion = 0;
 
 function readStorage(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; }
@@ -29,28 +35,22 @@ function writeStorage(key, value) {
   catch { status('Your browser could not remember this session. Keep this page open to edit your times.', true); }
 }
 
-function localInput(time) {
-  const date = new Date(time);
-  return new Date(time - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-}
-
-function localTime(value) {
-  const time = new Date(value).getTime();
-  return Number.isFinite(time) && localInput(time) === value ? time : NaN;
-}
-
 async function api(path = '', method = 'GET', data) {
   const headers = {};
   if (data) headers['Content-Type'] = 'application/json';
-  if (method === 'PUT') headers.Authorization = 'Bearer ' + identity.token;
+  if (path.startsWith('/manage')) headers.Authorization = 'Bearer ' + ownerToken;
+  else if (method === 'PUT') headers.Authorization = 'Bearer ' + identity.token;
   let response;
+  if (method !== 'GET') changeVersion++;
   try {
     response = await fetch(url + path, { method, headers, body: JSON.stringify(data) });
   } catch {
     throw new Error('Could not connect. Check your connection and try again.');
+  } finally {
+    if (method !== 'GET') changeVersion++;
   }
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error);
+  if (!response.ok) throw Object.assign(new Error(result.error), { status: response.status });
   return result;
 }
 
@@ -93,81 +93,6 @@ function button(label, action) {
   return element;
 }
 
-function merge(windows) {
-  const merged = [];
-  for (const [start, end] of ordered(windows)) {
-    const previous = merged.at(-1);
-    if (previous && start <= previous[1]) previous[1] = Math.max(end, previous[1]);
-    else merged.push([start, end]);
-  }
-  return merged;
-}
-
-function overlappingWindows(guests) {
-  const changes = [];
-  for (const guest of guests) {
-    for (const [start, end] of guest.windows) {
-      changes.push({ time: start, guest, available: true }, { time: end, guest, available: false });
-    }
-  }
-  changes.sort((a, b) => a.time - b.time);
-  const available = new Set();
-  const matches = [];
-  let previous;
-  for (const { time, guest, available: joins } of changes) {
-    if (time > previous && available.size) {
-      matches.push({ start: previous, end: time, people: [...available] });
-    }
-    if (joins) available.add(guest);
-    else available.delete(guest);
-    previous = time;
-  }
-  return matches;
-}
-
-function renderMatches() {
-  const guests = event.guests.map(guest => ({ ...guest, windows: merge(guest.windows) }));
-  let matches;
-  if (event.duration) {
-    const duration = event.duration * 60000;
-    const starts = new Set(guests.flatMap(guest => guest.windows.map(([start]) => start)));
-    matches = [...starts].map(start => ({
-      start,
-      end: start + duration,
-      people: guests.filter(guest => guest.windows.some(([from, until]) => from <= start && until >= start + duration)),
-    })).filter(match => match.people.length);
-  } else {
-    matches = overlappingWindows(guests);
-  }
-  matches.sort((a, b) => b.people.length - a.people.length || a.start - b.start);
-  const pending = guests.filter(guest => !guest.windows.length).length;
-  $('best-count').textContent = matches.length ? matches[0].people.length + ' of ' + guests.length : '—';
-  $('summary').textContent = matches.length
-    ? (pending ? pending + ' ' + (pending === 1 ? 'person hasn’t' : 'people haven’t') + ' added free time yet.' : 'Most people first. All times are local to you.')
-    : 'The first step to getting everyone together.';
-  $('matches').replaceChildren(...matches.slice(0, 10).map(({ start, end, people }, index) => {
-    const row = item('li', '');
-    row.className = 'match' + (index === 0 ? ' best-match' : '');
-    const heading = item('div', '');
-    heading.className = 'section-head';
-    const badge = item('span', people.length === guests.length ? 'Everyone is free' : people.length + ' of ' + guests.length + ' free');
-    badge.className = 'badge' + (people.length === guests.length ? ' available' : '');
-    heading.append(item('span', index === 0 ? 'BEST MATCH' : String(index + 1).padStart(2, '0')), badge);
-    const date = item('strong', range(start, end));
-    const names = item('p', people.map(person => person.name).join(', '));
-    names.className = 'muted small';
-    row.append(heading, date, names);
-    return row;
-  }));
-  if (!matches.length) {
-    const empty = item('li', '');
-    empty.className = 'match-empty';
-    empty.append(item('span', '◷'), item('h3', 'A little free time goes a long way'),
-      item('p', event.duration ? 'No shared window fits the event duration yet.' : 'Add your availability and invite friends. Your best times will appear here.'));
-    $('matches').append(empty);
-  }
-}
-
 function eventTime(saved) {
   return saved.duration
     ? dateFormat.formatRange(saved.start, saved.end - 1) + ' · ' + saved.duration + ' min'
@@ -183,9 +108,9 @@ function readRecentEvents() {
 }
 
 function rememberEvent() {
-  const { id, title, start, end, duration } = event;
+  const { id, title, start, end, duration, has_image } = event;
   const recent = readRecentEvents().filter(saved => saved.id !== id);
-  writeStorage(recentKey, [{ id, title, start, end, duration }, ...recent].slice(0, 30));
+  writeStorage(recentKey, [{ id, title, start, end, duration, has_image }, ...recent].slice(0, 30));
 }
 
 function renderCards() {
@@ -209,9 +134,16 @@ function renderCards() {
       const art = item('span', '');
       art.className = 'card-art';
       art.setAttribute('aria-hidden', 'true');
-      art.append(item('span', new Intl.DateTimeFormat(undefined, { month: 'short' }).format(saved.start)),
-        item('strong', new Date(saved.start).getDate()));
-      const details = item('span', eventTime(saved));
+      if (saved.has_image) {
+        const image = document.createElement('img');
+        image.src = '/api/events/' + saved.id + '/image';
+        image.alt = '';
+        art.append(image);
+      } else {
+        art.append(item('span', new Intl.DateTimeFormat(undefined, { month: 'short' }).format(saved.start)),
+          item('strong', new Date(saved.start).getDate()));
+      }
+      const details = item('span', 'Possible: ' + eventTime(saved));
       details.className = 'card-details';
       const content = item('div', '');
       content.className = 'card-content';
@@ -243,86 +175,31 @@ function updateView() {
   window.scrollTo(0, 0);
 }
 
-function positionCalendar() {
-  if (!$('personal').getClientRects().length) return;
-  const scroller = document.querySelector('.calendar-scroll');
-  if (scroller.dataset.week === String(+week)) return;
-  const firstHour = +week === +startOfWeek(event.start) ? new Date(event.start).getHours() : 8;
-  const row = document.querySelectorAll('.calendar .hour')[Math.max(0, firstHour - 1)];
-  if (row) scroller.scrollTop = row.offsetTop - 40;
-  const dayIndex = +week === +startOfWeek(event.start) ? (new Date(event.start).getDay() + 6) % 7 : 0;
-  scroller.scrollLeft = document.querySelectorAll('.calendar .day')[dayIndex].offsetLeft - 64;
-  scroller.dataset.week = String(+week);
-}
-
-function offsetDay(date, offset) {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + offset);
-}
-
-function startOfWeek(time) {
-  const date = new Date(time);
-  return offsetDay(date, -((date.getDay() + 6) % 7));
-}
-
-function removeWindow(windows, start, end) {
-  return windows.flatMap(([from, until]) => {
-    if (until <= start || from >= end) return [[from, until]];
-    const remainder = [];
-    if (from < start) remainder.push([from, start]);
-    if (until > end) remainder.push([end, until]);
-    return remainder;
-  });
-}
-
-function renderCalendar() {
-  const me = event.guests.find(guest => guest.id === identity?.id);
-  if (!me) return;
-  week ??= startOfWeek(event.start);
-  const days = Array.from({ length: 7 }, (_, index) => offsetDay(week, index));
-  $('week-label').textContent = dateFormat.formatRange(days[0], days[6]);
-  $('previous-week').disabled = +week <= +startOfWeek(event.start);
-  $('next-week').disabled = +offsetDay(week, 7) >= event.end;
-  const windows = merge(me.windows);
-  const cells = [item('div', '')];
-  for (const day of days) {
-    cells.push(Object.assign(item('div', dayFormat.format(day)), { className: 'day' }));
-  }
-  for (let row = 0; row < 24; row++) {
-    cells.push(Object.assign(item('div', hourFormat.format(row * hour)), { className: 'hour' }));
-    for (const day of days) {
-      const slotStart = +new Date(day.getFullYear(), day.getMonth(), day.getDate(), row);
-      const start = Math.max(slotStart, event.start);
-      const nextSlot = +new Date(day.getFullYear(), day.getMonth(), day.getDate(), row + 1);
-      const end = Math.min(nextSlot, event.end);
-      const enabled = start < end && new Date(slotStart).getHours() === row;
-      const available = enabled && windows.some(([from, until]) => from <= start && until >= end);
-      const partial = enabled && !available && windows.some(([from, until]) => from < end && until > start);
-      const slot = button(available ? '✓' : partial ? '·' : '', () => {
-        if (available) return save(removeWindow(me.windows, start, end));
-        return save(merge([...me.windows, [start, end]]));
-      });
-      slot.className = 'slot' + (partial ? ' partial' : '');
-      slot.dataset.start = start;
-      slot.disabled = !enabled;
-      slot.setAttribute('aria-pressed', partial ? 'mixed' : available);
-      slot.setAttribute('aria-label', range(enabled ? start : slotStart, enabled ? end : slotStart + hour)
-        + (!enabled ? ', outside event' : partial ? ', partly free' : available ? ', free' : ', not marked'));
-      cells.push(slot);
-    }
-  }
-  $('calendar').replaceChildren(...cells);
-  requestAnimationFrame(positionCalendar);
-}
-
 function render() {
   const me = event.guests.find(guest => guest.id === identity?.id);
   if (!me) identity = null;
   $('title').textContent = event.title;
   $('details').textContent = eventTime(event) + ' · ' + timezone;
+  $('event-details').hidden = !event.location && !event.note;
+  $('event-location').hidden = !event.location;
+  $('event-location').textContent = event.location;
+  $('event-note').hidden = !event.note;
+  $('event-note').textContent = event.note;
+  $('map-links').hidden = !event.location;
+  if (event.location) {
+    const query = encodeURIComponent(event.location);
+    $('google-map').href = 'https://www.google.com/maps/search/?api=1&query=' + query;
+    $('apple-map').href = 'https://maps.apple.com/?q=' + query;
+  }
+  $('event-picture').hidden = !event.has_image;
+  if (event.has_image) $('event-picture').src = url + '/image';
   document.title = event.title + ' — Overlap';
   $('guest-count').textContent = event.guests.length;
   $('response-count').textContent = event.guests.filter(guest => guest.windows.length).length;
   $('join').hidden = Boolean(me);
+  if (!me && displayName) $('join').elements.name.value = displayName;
+  $('creator-controls').hidden = !ownerToken;
+  if (ownerToken) $('manage-link').value = location.origin + location.pathname + '#manage=' + ownerToken;
   $('personal').hidden = !me;
   if (me) {
     $('personal-title').textContent = 'Make time, ' + me.name + '.';
@@ -371,6 +248,8 @@ function render() {
   }));
   if (!event.guests.length) $('guests').append(Object.assign(item('p', 'Your people will appear here. Share the invite link to get started.'), { className: 'guest-empty muted' }));
   renderMatches();
+  renderPeople();
+  renderFinal();
   renderCalendar();
 }
 
@@ -411,7 +290,36 @@ async function save(windows) {
   }
 }
 
+const state = {
+  get event() { return event; },
+  get identity() { return identity; },
+  get ownerToken() { return ownerToken; },
+  get saving() { return saving; },
+};
+const { renderMatches, renderPeople, renderFinal } = createEventView({ $, item, button, range, api, refresh, status, url, state });
+const calendarView = createCalendar({ $, item, button, range, dateFormat, save, status, state });
+const { renderCalendar, positionCalendar } = calendarView;
+
 $('timezone').textContent = timezone.replaceAll('_', ' ');
+$('name-dialog').addEventListener('cancel', event => { if (!displayName) event.preventDefault(); });
+$('name-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const name = $('name-form').elements.name.value.trim();
+  if (!name) { $('name-error').textContent = 'Please enter your name.'; return; }
+  if ($('name-dialog').classList.contains('welcome-exit')) return;
+  displayName = name;
+  writeStorage(nameKey, name);
+  $('name-dialog').classList.add('welcome-exit');
+  $('name-form').inert = true;
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    await new Promise(resolve => setTimeout(resolve, 850));
+  }
+  $('name-dialog').close();
+  $('name-dialog').classList.remove('welcome-exit');
+  $('name-form').inert = false;
+  if (eventId && !identity) $('join').elements.name.value = name;
+});
+if (!displayName) $('name-dialog').showModal();
 $('sidebar-zone').textContent = 'Local time';
 for (const label of document.querySelectorAll('.local-zone')) label.textContent = timezone.replaceAll('_', ' ');
 $('availability-nav').href = eventId ? '#availability' : '/#availability';
@@ -453,9 +361,34 @@ if (!eventId) {
     }
   });
   const form = $('create');
+  const imageInput = $('event-image');
+  let previewUrl;
+  function clearPreview() {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = undefined;
+    $('image-preview').removeAttribute('src');
+    $('image-preview-wrap').hidden = true;
+  }
+  imageInput.addEventListener('change', () => {
+    clearPreview();
+    $('create-error').textContent = '';
+    const file = imageInput.files[0];
+    if (!file) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 2_000_000) {
+      imageInput.value = '';
+      $('create-error').textContent = 'Choose a JPG, PNG, or WebP image under 2 MB.';
+      return;
+    }
+    previewUrl = URL.createObjectURL(file);
+    $('image-preview').src = previewUrl;
+    $('image-preview-wrap').hidden = false;
+  });
+  $('remove-image').addEventListener('click', () => { imageInput.value = ''; clearPreview(); });
   const nextHour = Math.ceil(Date.now() / hour) * hour;
+  const rangeEnd = new Date(nextHour);
+  rangeEnd.setDate(rangeEnd.getDate() + 7);
   form.elements.start.value = localInput(nextHour);
-  form.elements.end.value = localInput(nextHour + hour);
+  form.elements.end.value = localInput(+rangeEnd);
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const fields = form.elements;
@@ -470,16 +403,40 @@ if (!eventId) {
       if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
         throw new Error('Choose a valid end time after the start time.');
       }
-      const result = await api('', 'POST', { title: fields.title.value, start, end });
+      let image = null;
+      if (imageInput.files[0]) {
+        const bytes = new Uint8Array(await imageInput.files[0].arrayBuffer());
+        let binary = '';
+        for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+        image = btoa(binary);
+      }
+      const result = await api('', 'POST', { title: fields.title.value, start, end, image, creatorName: displayName,
+        location: fields.location.value, note: fields.note.value });
+      writeStorage('overlap:owner:' + result.id, result.ownerToken);
+      writeStorage('availability:' + result.id, result.creator);
       location.href = '/event/' + result.id;
     } catch (error) {
       $('create-error').textContent = error.message;
     } finally {
       submit.disabled = false;
-      submit.textContent = 'Create event';
+      submit.textContent = 'Make an event';
     }
   });
 } else {
+  const manageMatch = /^#manage=([A-Za-z0-9_-]{43})$/.exec(location.hash);
+  if (manageMatch) {
+    ownerToken = manageMatch[1];
+    history.replaceState(null, '', location.pathname);
+    try {
+      const result = await api('/manage');
+      writeStorage(ownerKey, ownerToken);
+      identity = result.creator;
+      writeStorage(storageKey, identity);
+    } catch (error) {
+      ownerToken = readStorage(ownerKey, null);
+      status(error.message, true);
+    }
+  }
   $('invite').value = location.origin + location.pathname;
   $('copy').addEventListener('click', run(async () => {
     const invite = $('invite');
@@ -494,11 +451,69 @@ if (!eventId) {
   }));
   $('join').addEventListener('submit', run(async () => {
     if (!identity?.token) {
-      identity = await api('/join', 'POST', { name: $('join').elements.name.value });
+      const name = $('join').elements.name.value.trim();
+      if (!name) throw new Error('Enter your name.');
+      identity = await api('/join', 'POST', { name });
+      displayName = name;
+      writeStorage(nameKey, name);
       writeStorage(storageKey, identity);
     }
     await refresh();
   }, 'join-error'));
+  $('copy-manage').addEventListener('click', run(async () => {
+    try { await navigator.clipboard.writeText($('manage-link').value); status('Private link copied. Keep it somewhere safe.'); }
+    catch { $('manage-link').focus(); $('manage-link').select(); status('Copy and save the selected private link.'); }
+  }));
+  $('share-result').addEventListener('click', () => {
+    $('share-text').value = ["OMG, it’s happening! 🎉", event.title, range(event.final_start, event.final_end) + ' (' + timezone.replaceAll('_', ' ') + ')',
+      event.location || '', event.note || '', location.origin + location.pathname].filter(Boolean).join('\n');
+    $('native-share').hidden = typeof navigator.share !== 'function';
+    $('share-dialog').showModal();
+  });
+  $('close-share').addEventListener('click', () => $('share-dialog').close());
+  $('copy-result').addEventListener('click', run(async () => {
+    try { await navigator.clipboard.writeText($('share-text').value); status('Plan copied.'); $('share-dialog').close(); }
+    catch { $('share-text').focus(); $('share-text').select(); status('Copy the selected message to share it.'); }
+  }));
+  $('native-share').addEventListener('click', run(async () => {
+    try { await navigator.share({ title: event.title, text: $('share-text').value }); $('share-dialog').close(); }
+    catch (error) { if (error.name !== 'AbortError') throw error; }
+  }));
+  $('open-manage').addEventListener('click', () => {
+    const form = $('manage-form');
+    form.elements.title.value = event.title;
+    form.elements.start.value = localInput(event.start);
+    form.elements.end.value = localInput(event.end);
+    form.elements.location.value = event.location;
+    form.elements.note.value = event.note;
+    $('manage-error').textContent = '';
+    $('delete-confirm').hidden = true;
+    form.hidden = false;
+    $('manage-dialog').showModal();
+  });
+  $('close-manage').addEventListener('click', () => $('manage-dialog').close());
+  $('manage-dialog').addEventListener('close', () => syncEvent());
+  $('manage-form').addEventListener('submit', run(async () => {
+    const fields = $('manage-form').elements;
+    const start = localTime(fields.start.value);
+    const end = localTime(fields.end.value);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) throw new Error('Choose a valid end time after the start time.');
+    await api('/manage', 'PUT', { title: fields.title.value, start, end, location: fields.location.value, note: fields.note.value });
+    calendarView.resetWeek();
+    await refresh();
+    $('manage-dialog').close();
+    status('Event updated.');
+  }, 'manage-error'));
+  $('delete-event').addEventListener('click', () => { $('manage-form').hidden = true; $('delete-confirm').hidden = false; });
+  $('cancel-delete').addEventListener('click', () => { $('delete-confirm').hidden = true; $('manage-form').hidden = false; });
+  $('confirm-delete').addEventListener('click', run(async () => {
+    try { await api('/manage', 'DELETE'); }
+    catch (error) { $('delete-confirm').hidden = true; $('manage-form').hidden = false; throw error; }
+    localStorage.removeItem(ownerKey);
+    localStorage.removeItem(storageKey);
+    writeStorage(recentKey, readRecentEvents().filter(saved => saved.id !== eventId));
+    location.href = '/';
+  }));
   $('availability').addEventListener('submit', run(async () => {
     const fields = $('availability').elements;
     const start = localTime(fields.start.value);
@@ -511,27 +526,46 @@ if (!eventId) {
     else windows[editing] = [start, end];
     await save(windows);
   }, 'availability-error'));
-  $('cancel').addEventListener('click', resetEditor);
+  $('cancel').addEventListener('click', () => { resetEditor(); syncEvent(); });
   for (const [control, offset] of [['previous-week', -7], ['next-week', 7]]) {
     $(control).addEventListener('click', () => {
-      week = offsetDay(week, offset);
-      renderCalendar();
+      calendarView.shiftWeek(offset);
     });
   }
   $('refresh').addEventListener('click', run(refresh));
-  setInterval(async () => {
-    if (!event || document.hidden || location.hash === '#availability' || saving) return;
+  let syncing = false;
+  async function syncEvent() {
+    if (!event || document.hidden || saving || editing !== null || calendarView.dragging || $('manage-dialog').open || syncing) return;
+    syncing = true;
+    const version = changeVersion;
     try {
       const updated = await api();
-      if (location.hash === '#availability' || saving) return;
-      if (JSON.stringify(event.guests) !== JSON.stringify(updated.guests)) {
+      if (version !== changeVersion || saving || editing !== null || calendarView.dragging || $('manage-dialog').open) return;
+      if (JSON.stringify(event) !== JSON.stringify(updated)) {
+        const focusedSlot = document.activeElement?.classList.contains('slot') ? document.activeElement.dataset.start : null;
+        if (event.start !== updated.start || event.end !== updated.end) {
+          calendarView.resetWeek();
+        }
         event = updated;
+        rememberEvent();
         render();
+        if (focusedSlot) document.querySelector(`.slot[data-start="${focusedSlot}"]:not(:disabled)`)?.focus({ preventScroll: true });
       }
-    } catch {
-      // keep  last successful view during temporary connection failures
+    } catch (error) {
+      if (error.status === 404 && version === changeVersion && !saving) {
+        event = null;
+        $('event').hidden = true;
+        $('load-error-message').textContent = 'This event is no longer available. It may have been deleted by its creator.';
+        $('load-error').hidden = false;
+      }
+    } finally {
+      syncing = false;
     }
-  }, 10000);
+  }
+  setInterval(syncEvent, 10000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) syncEvent(); });
+  window.addEventListener('focus', syncEvent);
+  window.addEventListener('hashchange', syncEvent);
   async function loadEvent() {
     $('loading').hidden = false;
     $('load-error').hidden = true;
