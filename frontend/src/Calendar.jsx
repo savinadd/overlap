@@ -25,6 +25,7 @@ export default function Calendar({ event, me, saving, onSave, onDragging }) {
   const drag = useRef(null);
   const skipClick = useRef(false);
   const scroller = useRef(null);
+  const grid = useRef(null);
   const positioned = useRef(false);
   useEffect(() => {
     setWeek(startOfWeek(event.start));
@@ -56,6 +57,7 @@ export default function Calendar({ event, me, saving, onSave, onDragging }) {
       : null;
   }
   function down(e) {
+    if (e.pointerType === 'touch') return;
     const slot = e.target.closest('.slot');
     if (!slot || slot.disabled || saving || e.button !== 0) return;
     skipClick.current = false;
@@ -72,6 +74,7 @@ export default function Calendar({ event, me, saving, onSave, onDragging }) {
     slot.setPointerCapture(e.pointerId);
   }
   function move(e) {
+    if (e.pointerType === 'touch') return;
     if (!drag.current || drag.current.id !== e.pointerId) return;
     const slot = slotAt(e.clientX, e.clientY);
     if (slot && slot !== drag.current.current) {
@@ -85,6 +88,7 @@ export default function Calendar({ event, me, saving, onSave, onDragging }) {
     }
   }
   function finish(e, cancelled = false) {
+    if (e.pointerType === 'touch') return;
     if (!drag.current || drag.current.id !== e.pointerId) return;
     const selection = drag.current;
     drag.current = null;
@@ -98,6 +102,57 @@ export default function Calendar({ event, me, saving, onSave, onDragging }) {
       false,
     );
   }
+  // Use native touch listeners so preventDefault can keep iOS and Android from
+  // turning a drag that starts on a slot into page scrolling or a long press.
+  useEffect(() => {
+    const element = grid.current;
+    if (!element) return;
+    function touchStart(e) {
+      const slot = e.target.closest('.slot');
+      if (!slot || slot.disabled || saving || e.touches.length !== 1) return;
+      e.preventDefault();
+      const touch = e.changedTouches[0];
+      drag.current = {
+        id: touch.identifier, slot, current: slot, day: slot.dataset.day,
+        start: +slot.dataset.start, end: +slot.dataset.end, moved: false,
+        remove: slot.getAttribute('aria-pressed') !== 'false',
+      };
+      onDragging(true);
+    }
+    function touchMove(e) {
+      const selection = drag.current;
+      if (!selection) return;
+      const touch = Array.from(e.changedTouches).find(item => item.identifier === selection.id);
+      if (!touch) return;
+      e.preventDefault();
+      const slot = slotAt(touch.clientX, touch.clientY);
+      if (slot && slot !== selection.current) {
+        selection.current = slot;
+        selection.moved ||= slot !== selection.slot;
+        setPreview({ day: selection.day, start: Math.min(selection.start, +slot.dataset.start), end: Math.max(selection.end, +slot.dataset.end) });
+      }
+    }
+    function touchEnd(e) {
+      const selection = drag.current;
+      if (!selection || !Array.from(e.changedTouches).some(item => item.identifier === selection.id)) return;
+      e.preventDefault();
+      drag.current = null;
+      onDragging(false);
+      setPreview(null);
+      if (e.type === 'touchcancel') return;
+      choose(Math.min(selection.start, +selection.current.dataset.start), Math.max(selection.end, +selection.current.dataset.end), !selection.moved && selection.remove);
+    }
+    element.addEventListener('touchstart', touchStart, { passive: false });
+    element.addEventListener('touchmove', touchMove, { passive: false });
+    element.addEventListener('touchend', touchEnd, { passive: false });
+    element.addEventListener('touchcancel', touchEnd, { passive: false });
+    return () => {
+      element.removeEventListener('touchstart', touchStart);
+      element.removeEventListener('touchmove', touchMove);
+      element.removeEventListener('touchend', touchEnd);
+      element.removeEventListener('touchcancel', touchEnd);
+    };
+  });
   return (
     <section className="panel calendar-panel">
       <div className="section-head week-controls">
@@ -160,6 +215,7 @@ export default function Calendar({ event, me, saving, onSave, onDragging }) {
       >
         <div
           className="calendar"
+          ref={grid}
           onPointerDown={down}
           onPointerMove={move}
           onPointerUp={(e) => finish(e)}
