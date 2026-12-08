@@ -14,9 +14,9 @@ export default function EventPage({ id, name, availability, notify }) {
   const [identity, setIdentity] = useState(() => read(identityKey, null));
   const [owner, setOwner] = useState(() => read(ownerKey, null));
   const [loading, setLoading] = useState(true);
+  const [invitationDismissed, setInvitationDismissed] = useState(false);
   const [error, setError] = useState('');
   const [modal, setModal] = useState('');
-  const [joinName, setJoinName] = useState(name);
   const [joinError, setJoinError] = useState('');
   const [joining, setJoining] = useState(false);
   const pendingJoin = useRef(null);
@@ -146,9 +146,6 @@ export default function EventPage({ id, name, availability, notify }) {
       window.removeEventListener('hashchange', sync);
     };
   }, [url, apply]);
-  useEffect(() => {
-    setJoinName(name);
-  }, [name]);
   const me = event?.guests.find((guest) => guest.id === identity?.id);
   async function saveWindows(windows) {
     if (busy.current || !me) return;
@@ -260,6 +257,28 @@ export default function EventPage({ id, name, availability, notify }) {
   };
   return (
     <section>
+      {name && !identity && !owner && !invitationDismissed && (
+        <div className="invite-screen" role="dialog" aria-modal="true" aria-labelledby="invite-title">
+          <div className="invite-glow" aria-hidden="true" />
+          <div className="invite-content">
+            <div className="invite-art" aria-hidden="true">
+              <span className="invite-orbit invite-orbit-one" />
+              <span className="invite-orbit invite-orbit-two" />
+              <span className="invite-star invite-star-one">✳</span>
+              <span className="invite-star invite-star-two">✦</span>
+              <span className="invite-spark">✦</span>
+            </div>
+            <p className="invite-eyebrow">A LITTLE SOMETHING FOR YOU</p>
+            <h1 id="invite-title">You’re invited<span className="invite-dot">.</span></h1>
+            <p className="invite-to">to</p>
+            <p className="invite-event">{event.title}</p>
+            {event.host && <p className="invite-host">Hosted by <strong>{event.host}</strong></p>}
+            <button className="invite-button primary" onClick={() => setInvitationDismissed(true)} autoFocus>
+              Let’s go <span aria-hidden="true">↗</span>
+            </button>
+          </div>
+        </div>
+      )}
       <a className="back" href="/">
         ← All events
       </a>
@@ -316,7 +335,7 @@ export default function EventPage({ id, name, availability, notify }) {
           className="panel"
           onSubmit={async (e) => {
             e.preventDefault();
-            if (joining) return;
+            if (joining || !name) return;
             setJoining(true);
             setJoinError('');
             try {
@@ -324,12 +343,11 @@ export default function EventPage({ id, name, availability, notify }) {
                 pendingJoin.current ||
                 (await request(url + '/join', {
                   method: 'POST',
-                  data: { name: joinName },
+                  data: { name },
                 }));
               pendingJoin.current = guest;
               if (!write(identityKey, guest))
                 notify('Your browser could not remember this session.', true);
-              write('overlap:name', joinName.trim());
               setIdentity(guest);
               await fetchEvent();
               pendingJoin.current = null;
@@ -341,22 +359,13 @@ export default function EventPage({ id, name, availability, notify }) {
           }}
         >
           <h2>Join this event</h2>
-          <p className="muted">Add your name, then choose when you’re free. No account needed.</p>
-          <label>
-            Your name{' '}
-            <input
-              value={joinName}
-              onChange={(e) => setJoinName(e.target.value)}
-              maxLength="60"
-              required
-            />
-          </label>
+          <p className="muted">Join as {name}, then choose when you’re free.</p>
           {joinError && (
             <p className="form-error" role="status">
               {joinError}
             </p>
           )}
-          <button className="primary" disabled={joining}>
+          <button className="primary" disabled={joining || !name}>
             {joining ? 'Joining…' : 'Join event'}
           </button>
           <p className="small muted">Come back in this browser to edit your times.</p>

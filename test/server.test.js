@@ -106,6 +106,8 @@ test('serves the app and preserves event availability across a restart', { timeo
   await start();
   const saved = await (await request(path)).json();
   assert.equal(saved.title, 'Brunch');
+  assert.equal(saved.host, 'Alex');
+  assert.equal(saved.owner_guest_id, undefined);
   assert.equal(saved.location, 'Cafe, Sofia');
   assert.equal(saved.note, 'Bring friends');
   assert.deepEqual(saved.reactions, [{ guest_id: guest.id, emoji: '🎉' }]);

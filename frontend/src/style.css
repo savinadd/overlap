@@ -382,3 +382,28 @@ dialog { padding: 1.5rem; box-shadow: 0 24px 100px #0008; }
 
 /* React's root participates in the existing page layout. */
 #root { display: contents; }
+
+.invite-screen { position: fixed; inset: 0; z-index: 100; overflow: auto; display: grid; place-items: center; background: #15121e; isolation: isolate; }
+.invite-glow { position: fixed; inset: 0; z-index: -1; background: radial-gradient(ellipse at 50% 35%, #3b294b 0, #211828 37%, #15121e 75%); animation: invite-glow 3s ease-in-out infinite alternate; }
+.invite-content { width: min(100%, 36rem); padding: 2.5rem 1.5rem 3rem; text-align: center; animation: invite-arrive .8s ease both; }
+.invite-art { position: relative; width: 15rem; height: 12rem; margin: 0 auto 1.3rem; }
+.invite-orbit { position: absolute; top: 2.1rem; width: 8rem; height: 8rem; border: 1px solid #d6c6ffbb; border-radius: 50%; box-shadow: inset 0 0 35px #d5b5ff1c, 0 0 35px #c3a0ff19; animation: invite-float 4s ease-in-out infinite; }
+.invite-orbit-one { left: 2rem; background: #c3a4ff38; }
+.invite-orbit-two { right: 2rem; background: #dff79630; border-color: #e0f5aabb; animation-delay: -.8s; }
+.invite-star { position: absolute; color: #e0f5a5; animation: invite-twinkle 3s ease-in-out infinite; }
+.invite-star-one { left: 1rem; top: 1rem; font-size: 1.7rem; }
+.invite-star-two { right: 1rem; bottom: 1rem; font-size: 1.4rem; animation-delay: -1.2s; }
+.invite-spark { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: #f4eaff; font-size: 2.5rem; text-shadow: 0 0 28px #e7d3ff; }
+.invite-eyebrow { color: #cbbce0; font-size: .7rem; font-weight: 750; letter-spacing: .18em; }
+.invite-content h1 { margin: .6rem 0; font-size: clamp(3rem, 9vw, 5rem); }
+.invite-dot { color: var(--lime); }
+.invite-to { color: #c5b9d0; font-size: .95rem; }
+.invite-event { margin: .25rem 0 .5rem; color: #e7d9ff; font-size: clamp(1.4rem, 5vw, 2rem); font-weight: 700; overflow-wrap: anywhere; }
+.invite-host { color: #bdb1ca; }
+.invite-host strong { color: #f6f0ff; }
+.invite-button { margin-top: 2rem; min-width: 10rem; border-radius: 100px; padding: .9rem 1.5rem; }
+@keyframes invite-arrive { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes invite-float { 50% { transform: translateY(-10px); } }
+@keyframes invite-twinkle { 50% { opacity: .45; transform: scale(.7) rotate(25deg); } }
+@keyframes invite-glow { to { opacity: .7; } }
+@media (prefers-reduced-motion: reduce) { .invite-screen *, .invite-glow { animation: none !important; } }

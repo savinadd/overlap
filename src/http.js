@@ -94,7 +94,7 @@ export function createHandler(db) {
       return json(res, 201, { id, ...(creator ? { ownerToken, creator } : {}) });
     }
     const match = apiPath.exec(path);
-    const event = match && await db.prepare('SELECT id, title, start, end, duration, final_start, final_end, location, note, CASE WHEN image IS NOT NULL THEN 1 ELSE 0 END AS has_image FROM events WHERE id = ?').get(match[1]);
+    const event = match && await db.prepare('SELECT id, title, start, end, duration, final_start, final_end, location, note, owner_guest_id, CASE WHEN image IS NOT NULL THEN 1 ELSE 0 END AS has_image FROM events WHERE id = ?').get(match[1]);
     if (!event) return json(res, 404, { error: 'Event not found.' });
     if (match[2] === '/calendar' && req.method === 'GET') {
       if (event.final_start === null) return json(res, 404, { error: 'A final time has not been chosen yet.' });
@@ -164,7 +164,9 @@ export function createHandler(db) {
       const guests = (await db.prepare('SELECT id, name, windows FROM guests WHERE event_id = ? ORDER BY rowid')
         .all(event.id)).map(guest => ({ ...guest, windows: JSON.parse(guest.windows) }));
       const reactions = await db.prepare('SELECT guest_id, emoji FROM reactions WHERE event_id = ? ORDER BY guest_id, emoji').all(event.id);
-      return json(res, 200, { ...event, guests, reactions });
+      const { owner_guest_id, ...publicEvent } = event;
+      const host = guests.find(guest => guest.id === owner_guest_id)?.name ?? null;
+      return json(res, 200, { ...publicEvent, host, guests, reactions });
     }
     if (req.method === 'PUT' && match[2] === '/reactions') {
       const { emoji, active } = await body(req);
