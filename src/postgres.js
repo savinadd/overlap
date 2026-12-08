@@ -20,7 +20,17 @@ export function openPostgres(connectionString) {
   if (process.env.VERCEL && !['require', 'verify-ca', 'verify-full'].includes(new URL(connectionString).searchParams.get('sslmode'))) {
     throw new Error('DATABASE_URL must require an encrypted PostgreSQL connection on Vercel.');
   }
-  const pool = new pg.Pool({ connectionString, max: 1, connectionTimeoutMillis: 10000, idleTimeoutMillis: 10000, allowExitOnIdle: true });
+  // pg's connection-string SSL options override an explicit ssl object, so remove
+  // sslmode when supplying the trusted Supabase CA ourselves.
+  const ca = process.env.SUPABASE_DB_CA;
+  let ssl;
+  if (ca) {
+    const url = new URL(connectionString);
+    url.searchParams.delete('sslmode');
+    connectionString = url.toString();
+    ssl = { ca: ca.replace(/\\n/g, '\n'), rejectUnauthorized: true };
+  }
+  const pool = new pg.Pool({ connectionString, ssl, max: 1, connectionTimeoutMillis: 10000, idleTimeoutMillis: 10000, allowExitOnIdle: true });
   pool.on('error', (error) => console.error('Database connection error:', error.message));
   return {
     prepare(sql) {
