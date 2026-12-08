@@ -44,9 +44,9 @@ export function createHandler(db) {
       await db.prepare('SELECT 1').get();
       return json(res, 200, { ok: true });
     }
-    const bundledAsset = /^\/assets\/([A-Za-z0-9_-]+\.(js|css))$/.exec(path);
+    const bundledAsset = /^\/assets\/([A-Za-z0-9_-]+\.(js|css|png))$/.exec(path);
     const asset = bundledAsset
-      ? ['assets/' + bundledAsset[1], bundledAsset[2] === 'js' ? 'text/javascript' : 'text/css']
+      ? ['assets/' + bundledAsset[1], { js: 'text/javascript', css: 'text/css', png: 'image/png' }[bundledAsset[2]]]
       : (path === '/' || eventPath.test(path) ? ['index.html', 'text/html'] : null);
     if (req.method === 'GET' && Array.isArray(asset)) {
       let content;
