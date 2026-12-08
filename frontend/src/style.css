@@ -170,7 +170,7 @@ dialog::backdrop { background: #100d19bb; }
 .hero .eyebrow { color: #e5dcf7; }
 .how-it-works { list-style: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.5rem; padding: 1.6rem 0; margin: 0; border-bottom: 1px solid var(--line); }
 .how-it-works li { display: flex; align-items: baseline; gap: .75rem; margin: 0; }
-.how-it-works li > span { font-size: .75rem; color: var(--purple); font-weight: 750; }
+.how-it-works li > span { flex: 0 0 auto; white-space: nowrap; font-size: .75rem; color: var(--purple); font-weight: 750; }
 .how-it-works strong { font-size: .9rem; }
 .how-it-works p { color: var(--muted); font-size: .8rem; margin-top: .3rem; }
 .count { display: inline-block; border: 1px solid var(--line); color: var(--muted); border-radius: .45rem; padding: .2rem .5rem; font-size: .8rem; font-weight: 500; vertical-align: middle; letter-spacing: 0; }
@@ -407,3 +407,34 @@ dialog { padding: 1.5rem; box-shadow: 0 24px 100px #0008; }
 @keyframes invite-twinkle { 50% { opacity: .45; transform: scale(.7) rotate(25deg); } }
 @keyframes invite-glow { to { opacity: .7; } }
 @media (prefers-reduced-motion: reduce) { .invite-screen *, .invite-glow { animation: none !important; } }
+
+@media (max-width: 700px) {
+  .sidebar { flex-direction: row; align-items: center; justify-content: space-between; gap: .5rem; padding: .7rem 1rem; }
+  .brand { flex-shrink: 0; gap: .45rem; font-size: 1.35rem; }
+  .brand-dot { margin-left: -.38rem; }
+  .logo { flex-basis: 1.9rem; height: 1.9rem; border-radius: .55rem; }
+  .logo::before, .logo::after { width: .75rem; height: .75rem; top: .58rem; }
+  .logo::before { left: .38rem; }
+  .logo::after { right: .38rem; }
+  .sidebar nav { flex-wrap: nowrap; gap: .15rem; }
+  .sidebar nav a { min-height: 40px; padding: .45rem .6rem; font-size: .77rem; }
+  .sidebar nav a .icon { display: none; }
+  .sidebar nav a[aria-current="page"] { box-shadow: none; background: #34284c; }
+  .topbar { display: none; }
+  main { padding: 1rem; }
+  .hero { min-height: 0; padding: 1.5rem; border-radius: 1.15rem; }
+  .hero h1 { font-size: clamp(2.65rem, 11vw, 3.6rem); }
+  .hero p { max-width: 19rem; margin: .8rem 0 1.15rem; font-size: .9rem; line-height: 1.5; }
+  .hero-art { display: none; }
+  .hero .primary { width: 100%; }
+  .how-it-works { display: none; }
+  .dashboard-section { margin-top: 1.5rem; }
+  .dashboard-section > .section-head { align-items: center; gap: .75rem; }
+  .dashboard-section > .section-head > button { font-size: .8rem; }
+  .calendar { min-width: 30rem; }
+}
+@media (max-width: 370px) {
+  .sidebar { padding-inline: .7rem; }
+  .sidebar nav a { font-size: .72rem; padding-inline: .35rem; }
+  .sidebar nav a .icon { display: none; }
+}

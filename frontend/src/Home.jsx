@@ -82,22 +82,22 @@ export default function Home({ name, availability }) {
             <li>
               <span>01</span>
               <div>
-                <strong>Make a plan</strong>
-                <p>Choose a window to get together.</p>
+                <strong>Create your event</strong>
+                <p>Give your event a name and choose the dates and times that could work.</p>
               </div>
             </li>
             <li>
               <span>02</span>
               <div>
-                <strong>Bring your people</strong>
-                <p>One link. Everyone’s availability.</p>
+                <strong>Invite your friends</strong>
+                <p>Share the event link so everyone can add the times they’re free.</p>
               </div>
             </li>
             <li>
               <span>03</span>
               <div>
-                <strong>Find your overlap</strong>
-                <p>See the times that work best.</p>
+                <strong>Pick a time together</strong>
+                <p>See when the most people are available, then choose a time for your event.</p>
               </div>
             </li>
           </ol>
